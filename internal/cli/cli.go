@@ -47,7 +47,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	switch cmd {
 	case "-h", "--help":
 		if len(rest) > 0 {
-			return writeError(ctx, a.Stderr, EffectiveHumanFlag(rest), &ckan.ValidationError{Message: fmt.Sprintf("unexpected argument %q for %s", rest[0], cmd)})
+			return writeError(ctx, a.Stderr, EffectiveHumanFlag(rest), &ckan.ValidationError{Message: fmt.Sprintf("unexpected argument for %s", cmd)})
 		}
 		if err := writeUsage(ctx, a.Stdout); err != nil {
 			return writeError(ctx, a.Stderr, false, err)
@@ -105,7 +105,7 @@ func (a *App) runVersion(ctx context.Context, args []string) int {
 		return writeError(ctx, a.Stderr, humanHint, err)
 	}
 	if len(pos) > 0 {
-		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: fmt.Sprintf("unexpected argument %q", pos[0])})
+		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "unexpected positional argument for version"})
 	}
 	if human {
 		if err := writeBytesContext(ctx, a.Stdout, []byte(fmt.Sprintf("cnmcdata-cli %s\n", sanitizeText(a.Version)))); err != nil {
@@ -121,7 +121,7 @@ func (a *App) runVersion(ctx context.Context, args []string) int {
 
 func (a *App) runMCP(ctx context.Context, args []string) int {
 	if len(args) > 0 {
-		return writeError(ctx, a.Stderr, EffectiveHumanFlag(args), &ckan.ValidationError{Message: fmt.Sprintf("mcp does not accept arguments (got %q)", args[0])})
+		return writeError(ctx, a.Stderr, EffectiveHumanFlag(args), &ckan.ValidationError{Message: "mcp does not accept arguments"})
 	}
 	if a.RunMCP == nil {
 		return writeError(ctx, a.Stderr, false, fmt.Errorf("MCP server runner is not configured"))
@@ -167,7 +167,7 @@ func (a *App) runDatasets(ctx context.Context, args []string) int {
 		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "--timeout must be greater than 0"})
 	}
 	if len(pos) > 0 {
-		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: fmt.Sprintf("datasets does not accept positional arguments (got %q; use --query)", pos[0])})
+		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "datasets does not accept positional arguments (use --query)"})
 	}
 	limit, err := parseStrictBase10Int(limitStr, "limit")
 	if err != nil {
@@ -234,7 +234,7 @@ func (a *App) runDataset(ctx context.Context, args []string) int {
 		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "--timeout must be greater than 0"})
 	}
 	if len(pos) > 1 {
-		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: fmt.Sprintf("dataset accepts at most one dataset ID (unexpected %q)", pos[1])})
+		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "dataset accepts at most one dataset ID"})
 	}
 	if idFlag != "" && len(pos) == 1 {
 		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "specify dataset ID either positionally or with --id, not both"})
@@ -312,7 +312,7 @@ func (a *App) runQuery(ctx context.Context, args []string) int {
 		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "--timeout must be greater than 0"})
 	}
 	if len(pos) > 1 {
-		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: fmt.Sprintf("query accepts at most one resource ID (unexpected %q)", pos[1])})
+		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "query accepts at most one resource ID"})
 	}
 	if resIDFlag != "" && len(pos) == 1 {
 		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "specify resource ID either positionally or with --resource-id, not both"})
@@ -393,7 +393,7 @@ func (a *App) runGroups(ctx context.Context, args []string) int {
 		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "--timeout must be greater than 0"})
 	}
 	if len(pos) > 0 {
-		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: fmt.Sprintf("groups does not accept positional arguments (got %q; use --query)", pos[0])})
+		return writeError(ctx, a.Stderr, human, &ckan.ValidationError{Message: "groups does not accept positional arguments (use --query)"})
 	}
 	if err := ckan.ValidateGroupsQuery(query); err != nil {
 		return writeError(ctx, a.Stderr, human, err)
@@ -437,21 +437,21 @@ func parseStrictBase10Int(raw, flagName string) (int, error) {
 	if raw[0] == '-' {
 		start = 1
 		if len(raw) == 1 {
-			return 0, &ckan.ValidationError{Message: fmt.Sprintf("invalid --%s %q: expected base-10 integer", flagName, raw)}
+			return 0, &ckan.ValidationError{Message: fmt.Sprintf("invalid --%s: expected base-10 integer", flagName)}
 		}
 	}
 	digits := raw[start:]
 	if len(digits) > 1 && digits[0] == '0' {
-		return 0, &ckan.ValidationError{Message: fmt.Sprintf("invalid --%s %q: leading zeros are not allowed (base-10 integer expected)", flagName, raw)}
+		return 0, &ckan.ValidationError{Message: fmt.Sprintf("invalid --%s: leading zeros are not allowed (base-10 integer expected)", flagName)}
 	}
 	for i := 0; i < len(digits); i++ {
 		if digits[i] < '0' || digits[i] > '9' {
-			return 0, &ckan.ValidationError{Message: fmt.Sprintf("invalid --%s %q: expected base-10 integer", flagName, raw)}
+			return 0, &ckan.ValidationError{Message: fmt.Sprintf("invalid --%s: expected base-10 integer", flagName)}
 		}
 	}
 	v, err := strconv.Atoi(raw)
 	if err != nil {
-		return 0, &ckan.ValidationError{Message: fmt.Sprintf("invalid --%s %q: integer out of range", flagName, raw)}
+		return 0, &ckan.ValidationError{Message: fmt.Sprintf("invalid --%s: integer out of range", flagName)}
 	}
 	return v, nil
 }
@@ -523,7 +523,7 @@ func parseFlags(fs *flag.FlagSet, args []string, boolFlags, valFlags map[string]
 				}
 				seenFlags[canon] = true
 				if _, err := strconv.ParseBool(val); err != nil {
-					return nil, &ckan.ValidationError{Message: fmt.Sprintf("invalid boolean value %q for %s", val, canon)}
+					return nil, &ckan.ValidationError{Message: fmt.Sprintf("invalid boolean value for %s", canon)}
 				}
 				flagArgs = append(flagArgs, tok)
 				continue
@@ -550,7 +550,7 @@ func parseFlags(fs *flag.FlagSet, args []string, boolFlags, valFlags map[string]
 			}
 			next := args[i+1]
 			if next == "--" || (strings.HasPrefix(next, "-") && next != "-") {
-				return nil, &ckan.ValidationError{Message: fmt.Sprintf("flag %s requires a value (got option %q; pass %s=%s for a literal leading dash)", tok, next, tok, next)}
+				return nil, &ckan.ValidationError{Message: fmt.Sprintf("flag %s requires a value (use %s=<value> for a literal leading dash)", tok, tok)}
 			}
 			if !utf8.ValidString(next) {
 				return nil, &ckan.ValidationError{Message: fmt.Sprintf("%s contains invalid UTF-8", canon)}

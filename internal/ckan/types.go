@@ -141,6 +141,8 @@ type DatasetSummary struct {
 	Tags                 []string          `json:"tags,omitempty"`
 	DatastoreResourceIDs []string          `json:"datastore_resource_ids,omitempty"`
 	Resources            []ResourceSummary `json:"resources,omitempty"`
+	ResourcesProvided    bool              `json:"-"`
+	UnusableResources    int               `json:"-"`
 }
 
 // SearchDatasetsResult is the normalized response for SearchDatasets.
@@ -180,6 +182,8 @@ type QueryResourceResult struct {
 	Query             string            `json:"query,omitempty"`
 	Filters           map[string]any    `json:"filters,omitempty"`
 	Sort              string            `json:"sort,omitempty"`
+	EffectiveSort     string            `json:"effective_sort,omitempty"`
+	VerifiedEchoes    []string          `json:"verified_echoes,omitempty"`
 	Total             *int              `json:"total,omitempty"`
 	TotalWasEstimated *bool             `json:"total_was_estimated,omitempty"`
 	Offset            int               `json:"offset"`

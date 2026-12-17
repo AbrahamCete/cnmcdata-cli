@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -48,13 +49,16 @@ func resolveVersion() string {
 
 func main() {
 	ignoreSIGPIPE()
+	// Suppress out-of-band stdlib transport log diagnostics at the executable boundary
+	// without altering application stderr reporting or any library consumer's global logger.
+	log.SetOutput(io.Discard)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// Restore default signal disposition immediately upon first signal so a second signal
-	// terminates immediately, and enforce a bounded shutdown deadline in case stdout is stuck
-	// in a blocking write on an undrained pipe.
+	// terminates immediately, and enforce a bounded shutdown deadline in case stdout/stderr
+	// is stuck in a blocking write on an undrained pipe.
 	isMCP := len(os.Args) > 1 && os.Args[1] == "mcp"
 	grace := 300 * time.Millisecond
 	if isMCP {
@@ -80,8 +84,9 @@ func main() {
 	if rawEnvURL, ok := os.LookupEnv("CNMCDATA_BASE_URL"); ok {
 		validated, err := ckan.ValidateLoopbackBaseURL(rawEnvURL)
 		if err != nil {
+			code := cli.WriteErrorContext(ctx, os.Stderr, cli.EffectiveHumanFlag(os.Args[1:]), err)
 			close(appDone)
-			os.Exit(cli.WriteError(os.Stderr, cli.EffectiveHumanFlag(os.Args[1:]), err))
+			os.Exit(code)
 		}
 		opts = append(opts, ckan.WithBaseURL(validated))
 	}

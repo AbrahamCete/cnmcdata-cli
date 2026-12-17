@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/AbrahamCete/cnmcdata-cli/internal/ckan"
 )
@@ -18,7 +19,8 @@ const (
 	ExitUsage    = 2
 	ExitNotFound = 3
 
-	writeChunkSize = 32 * 1024
+	writeChunkSize        = 32 * 1024
+	stderrDiagnosticLimit = 250 * time.Millisecond
 )
 
 type cliErrorEnvelope struct {
@@ -37,6 +39,49 @@ func WriteError(stderr io.Writer, human bool, err error) int {
 	return writeError(context.Background(), stderr, human, err)
 }
 
+// WriteErrorContext emits a classified error respecting cancellation and a bounded write deadline.
+func WriteErrorContext(ctx context.Context, stderr io.Writer, human bool, err error) int {
+	return writeError(ctx, stderr, human, err)
+}
+
+type writeDeadliner interface {
+	SetWriteDeadline(time.Time) error
+}
+
+func writeChunkContext(ctx context.Context, w io.Writer, chunk []byte) (int, error) {
+	if ctx == nil || ctx.Done() == nil {
+		return w.Write(chunk)
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if wd, ok := w.(writeDeadliner); ok {
+		if dl, hasDL := ctx.Deadline(); hasDL {
+			if wd.SetWriteDeadline(dl) == nil {
+				defer func() { _ = wd.SetWriteDeadline(time.Time{}) }()
+			}
+		}
+	}
+	type writeRes struct {
+		n   int
+		err error
+	}
+	ch := make(chan writeRes, 1)
+	go func() {
+		n, err := w.Write(chunk)
+		ch <- writeRes{n: n, err: err}
+	}()
+	select {
+	case res := <-ch:
+		return res.n, res.err
+	case <-ctx.Done():
+		if wd, ok := w.(writeDeadliner); ok {
+			_ = wd.SetWriteDeadline(time.Now())
+		}
+		return 0, ctx.Err()
+	}
+}
+
 func writeBytesContext(ctx context.Context, w io.Writer, data []byte) error {
 	for len(data) > 0 {
 		if ctx != nil {
@@ -48,7 +93,7 @@ func writeBytesContext(ctx context.Context, w io.Writer, data []byte) error {
 		if n > writeChunkSize {
 			n = writeChunkSize
 		}
-		written, err := w.Write(data[:n])
+		written, err := writeChunkContext(ctx, w, data[:n])
 		if err != nil {
 			return err
 		}
@@ -65,8 +110,6 @@ func writeError(ctx context.Context, stderr io.Writer, human bool, err error) in
 	if stderr == nil {
 		return code
 	}
-	// Do not skip stderr emission when the error itself is context cancellation/deadline;
-	// use a background check only if ctx is still active, otherwise write once best-effort.
 	var payload []byte
 	if human {
 		var buf bytes.Buffer
@@ -80,11 +123,14 @@ func writeError(ctx context.Context, stderr io.Writer, human bool, err error) in
 		_ = enc.Encode(cliErrorEnvelope{Error: body})
 		payload = ckan.EscapeJSONDisplayControls(buf.Bytes())
 	}
-	if ctx != nil && ctx.Err() == nil {
-		_ = writeBytesContext(ctx, stderr, payload)
-	} else {
-		_, _ = stderr.Write(payload)
+	// Bound stderr diagnostic writes so a full stderr pipe never hangs or blocks SIGTERM.
+	baseCtx := ctx
+	if baseCtx == nil || baseCtx.Err() != nil {
+		baseCtx = context.Background()
 	}
+	errCtx, cancel := context.WithTimeout(baseCtx, stderrDiagnosticLimit)
+	defer cancel()
+	_ = writeBytesContext(errCtx, stderr, payload)
 	return code
 }
 

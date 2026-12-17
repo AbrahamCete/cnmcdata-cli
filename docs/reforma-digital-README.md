@@ -28,18 +28,20 @@ que cambien de origen, ruta o parámetros de consulta, y nunca elude bloqueos an
 - **Requisito de `User-Agent` descriptivo**: CNMCData devuelve HTTP `403` al `User-Agent` por defecto
   de Go (`Go-http-client/1.1`). El cliente envía siempre `cnmcdata-cli/0.1 (+https://github.com/AbrahamCete/cnmcdata-cli)`,
   siguiendo las indicaciones públicas de la CNMC.
-- **Honestidad de fechas y metadatos**: `metadata_modified` refleja la última actualización de
+- **Honestidad de fechas, orden y metadatos**: `metadata_modified` refleja la última actualización de
   metadatos en CKAN y puede ser posterior al último dato cargado en el recurso; conviene revisar
-  `coverage_period`, `update_note` o consultar el recurso en DataStore. Los conteos o booleanos
-  ausentes (`total`, `package_count`, `datastore_active`, `size`) se omiten y nunca se inventan.
+  `coverage_period`, `update_note` o consultar DataStore. `--sort` añade un desempate interno por `_id`
+  (`effective_sort`) para paginar filas empatadas (aunque actualizaciones en vivo pueden mover páginas).
+  Los conteos o booleanos ausentes se omiten en JSON y se muestran como desconocidos en `--human`.
 - **Red, proxy y pruebas locales**: respeta `HTTPS_PROXY`/`HTTP_PROXY` en consultas normales a la
   CNMC. `CNMCDATA_BASE_URL` está restringido a `localhost` ASCII o IPs loopback (`127.0.0.1`, `[::1]`)
   sin credenciales, query ni fragmento; definido vacío falla en cerrado (código `2`), desactiva
-  proxies, exige conexiones loopback y marca `source.transport` sin exponer la URL.
-- **Límites de transporte y MCP**: tope de 16 MiB descomprimidos, validación JSON en una pasada sin
-  claves duplicadas ni alias de caja, cero reintentos ante `403`/`429`/`500`/`502`/`504` o fallos TLS
-  y como máximo un reintento acotado ante `503` (`Retry-After <= 5s`) o fallos transitorios de red.
-  MCP usa JSON compacto con límites de entrada (10 MiB), salida (2 MiB), cola (8 MiB) e IDs activos.
+  proxies, exige conexiones loopback y marca el origen local en JSON y `--human` sin exponer la URL.
+- **Límites de transporte y MCP**: tope de 16 MiB descomprimidos, validación JSON en una pasada con
+  presupuestos estructurales sin claves duplicadas ni alias de caja, presupuesto único de intentos de red
+  (sin reintentos ante `403`/`429`/`500`/`502`/`504`, TLS o compresión corrupta; a lo sumo un reintento
+  acotado ante `503` con `Retry-After <= 5s` o error transitorio). MCP exige `notifications/initialized`
+  y aplica límites simétricos de 2 MiB por trama, cola de 8 MiB e IDs activos en todas las peticiones.
 - **Licencia y atribución**: Comisión Nacional de los Mercados y la Competencia (CNMC), CNMCData
   (`https://catalogodatos.cnmc.es`), licencia **CC BY-SA 4.0**.
 

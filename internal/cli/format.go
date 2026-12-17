@@ -94,10 +94,43 @@ func formatOptInt(v *int) string {
 
 func formatOptBool(v *bool) string {
 	if v == nil {
-		return "-"
+		return "Unknown"
 	}
 	if *v {
 		return "Yes"
+	}
+	return "No"
+}
+
+func writeSourceLine(buf *bytes.Buffer, src ckan.SourceAttribution) {
+	if src.Transport == ckan.TransportLocalLoopbackOverride {
+		fmt.Fprintf(buf, "Source: %s (%s) [local loopback override]\n",
+			sanitizeText(src.Attribution), sanitizeText(src.License))
+		return
+	}
+	fmt.Fprintf(buf, "Source: %s (%s)\n", sanitizeText(src.Attribution), sanitizeText(src.License))
+}
+
+func datasetDatastoreFlagHuman(ds ckan.DatasetSummary) string {
+	if len(ds.DatastoreResourceIDs) > 0 {
+		return fmt.Sprintf("Yes (%d)", len(ds.DatastoreResourceIDs))
+	}
+	if ds.NumResources != nil && *ds.NumResources == 0 && len(ds.Resources) == 0 && ds.UnusableResources == 0 {
+		return "No"
+	}
+	if !ds.ResourcesProvided || ds.UnusableResources > 0 {
+		return "Unknown"
+	}
+	if ds.NumResources != nil && *ds.NumResources != len(ds.Resources) {
+		return "Unknown"
+	}
+	for _, r := range ds.Resources {
+		if r.DatastoreActive == nil {
+			return "Unknown"
+		}
+		if *r.DatastoreActive {
+			return "Yes"
+		}
 	}
 	return "No"
 }
@@ -127,7 +160,11 @@ func renderDatasetsHuman(ctx context.Context, w io.Writer, res *ckan.SearchDatas
 	fmt.Fprintf(&buf, "CNMCData Datasets (showing %d; total=%s; offset=%d; limit=%d)\n",
 		res.Count, formatOptInt(res.Total), res.Offset, res.Limit)
 	if len(res.Datasets) == 0 {
-		fmt.Fprintln(&buf, "No datasets match the current filters.")
+		if res.Total != nil && *res.Total == 0 {
+			fmt.Fprintln(&buf, "No datasets match the current filters.")
+		} else {
+			fmt.Fprintln(&buf, "No datasets on this page.")
+		}
 	} else {
 		fmt.Fprintf(&buf, "%-16s  %-10s  %-22s  %-14s  %s\n",
 			"NAME", "MODIFIED", "PERIOD", "DATASTORE", "TITLE")
@@ -136,10 +173,7 @@ func renderDatasetsHuman(ctx context.Context, w io.Writer, res *ckan.SearchDatas
 			if len(mod) > 10 {
 				mod = mod[:10]
 			}
-			dsFlag := "No"
-			if len(ds.DatastoreResourceIDs) > 0 {
-				dsFlag = fmt.Sprintf("Yes (%d)", len(ds.DatastoreResourceIDs))
-			}
+			dsFlag := datasetDatastoreFlagHuman(ds)
 			fmt.Fprintf(&buf, "%-16s  %-10s  %-22s  %-14s  %s\n",
 				truncate(fallbackDash(ds.Name), 16),
 				truncate(fallbackDash(mod), 10),
@@ -150,7 +184,7 @@ func renderDatasetsHuman(ctx context.Context, w io.Writer, res *ckan.SearchDatas
 		}
 	}
 	writeWarningsAndNotes(&buf, res.Warnings, res.Notes)
-	fmt.Fprintf(&buf, "Source: %s (%s)\n", sanitizeText(res.Source.Attribution), sanitizeText(res.Source.License))
+	writeSourceLine(&buf, res.Source)
 	return writeBytesContext(ctx, w, buf.Bytes())
 }
 
@@ -190,9 +224,28 @@ func renderDatasetHuman(ctx context.Context, w io.Writer, res *ckan.DatasetResul
 		fmt.Fprintf(&buf, "Summary: %s\n", truncate(sanitizeText(ds.Notes), 200))
 	}
 	if len(ds.Resources) == 0 {
-		fmt.Fprintln(&buf, "Resources: none")
+		switch {
+		case !ds.ResourcesProvided:
+			if ds.NumResources != nil && *ds.NumResources == 0 {
+				fmt.Fprintln(&buf, "Resources: none")
+			} else if ds.NumResources != nil && *ds.NumResources > 0 {
+				fmt.Fprintf(&buf, "Resources: not supplied (num_resources=%d)\n", *ds.NumResources)
+			} else {
+				fmt.Fprintln(&buf, "Resources: not supplied")
+			}
+		case ds.UnusableResources > 0:
+			fmt.Fprintf(&buf, "Resources: none usable (%d skipped)\n", ds.UnusableResources)
+		case ds.NumResources != nil && *ds.NumResources > 0:
+			fmt.Fprintf(&buf, "Resources: none returned (num_resources=%d)\n", *ds.NumResources)
+		default:
+			fmt.Fprintln(&buf, "Resources: none")
+		}
 	} else {
-		fmt.Fprintf(&buf, "\nResources (%d):\n", len(ds.Resources))
+		if ds.NumResources != nil && *ds.NumResources != len(ds.Resources) {
+			fmt.Fprintf(&buf, "\nResources (%d shown; upstream num_resources=%d):\n", len(ds.Resources), *ds.NumResources)
+		} else {
+			fmt.Fprintf(&buf, "\nResources (%d):\n", len(ds.Resources))
+		}
 		fmt.Fprintf(&buf, "%-36s  %-8s  %-9s  %s\n", "RESOURCE ID", "FORMAT", "DATASTORE", "NAME")
 		for _, r := range ds.Resources {
 			fmt.Fprintf(&buf, "%-36s  %-8s  %-9s  %s\n",
@@ -204,14 +257,21 @@ func renderDatasetHuman(ctx context.Context, w io.Writer, res *ckan.DatasetResul
 		}
 	}
 	writeWarningsAndNotes(&buf, res.Warnings, res.Notes)
-	fmt.Fprintf(&buf, "Source: %s (%s)\n", sanitizeText(res.Source.Attribution), sanitizeText(res.Source.License))
+	writeSourceLine(&buf, res.Source)
 	return writeBytesContext(ctx, w, buf.Bytes())
 }
 
 func renderQueryHuman(ctx context.Context, w io.Writer, res *ckan.QueryResourceResult) error {
 	var buf bytes.Buffer
+	totalLabel := formatOptInt(res.Total)
+	if res.Total != nil && res.TotalWasEstimated != nil && *res.TotalWasEstimated {
+		totalLabel = fmt.Sprintf("~%d (estimated)", *res.Total)
+	}
 	fmt.Fprintf(&buf, "CNMCData Datastore Query — resource %s (showing %d; total=%s; offset=%d; limit=%d)\n",
-		sanitizeText(res.ResourceID), res.Count, formatOptInt(res.Total), res.Offset, res.Limit)
+		sanitizeText(res.ResourceID), res.Count, totalLabel, res.Offset, res.Limit)
+	if res.EffectiveSort != "" {
+		fmt.Fprintf(&buf, "Effective sort: %s\n", sanitizeText(res.EffectiveSort))
+	}
 	if len(res.Fields) > 0 {
 		names := make([]string, 0, len(res.Fields))
 		for _, f := range res.Fields {
@@ -220,7 +280,12 @@ func renderQueryHuman(ctx context.Context, w io.Writer, res *ckan.QueryResourceR
 		fmt.Fprintf(&buf, "Fields (%d): %s\n", len(res.Fields), truncate(strings.Join(names, ", "), 140))
 	}
 	if len(res.Records) == 0 {
-		fmt.Fprintln(&buf, "No records match the current query.")
+		exactZero := res.Total != nil && *res.Total == 0 && (res.TotalWasEstimated == nil || !*res.TotalWasEstimated)
+		if exactZero {
+			fmt.Fprintln(&buf, "No records match the current query.")
+		} else {
+			fmt.Fprintln(&buf, "No records on this page.")
+		}
 	} else {
 		cols := selectDisplayColumns(res.Fields, res.Records, 6)
 		for i, col := range cols {
@@ -241,12 +306,57 @@ func renderQueryHuman(ctx context.Context, w io.Writer, res *ckan.QueryResourceR
 		}
 	}
 	writeWarningsAndNotes(&buf, res.Warnings, nil)
-	fmt.Fprintf(&buf, "Source: %s (%s)\n", sanitizeText(res.Source.Attribution), sanitizeText(res.Source.License))
+	writeSourceLine(&buf, res.Source)
 	return writeBytesContext(ctx, w, buf.Bytes())
 }
 
 func selectDisplayColumns(fields []ckan.DatastoreField, records []map[string]any, maxCols int) []string {
+	populated := map[string]bool{}
+	for _, rec := range records {
+		for k := range rec {
+			populated[k] = true
+		}
+	}
+
 	var cols []string
+	seen := map[string]bool{}
+	for _, f := range fields {
+		if f.ID == "_id" && (len(fields) > 1 || len(populated) > 1) {
+			continue
+		}
+		if len(populated) > 0 && !populated[f.ID] {
+			continue
+		}
+		if !seen[f.ID] {
+			cols = append(cols, f.ID)
+			seen[f.ID] = true
+		}
+		if len(cols) >= maxCols {
+			return cols
+		}
+	}
+	// Include any populated keys present in records that were not declared in fields.
+	if len(cols) < maxCols && len(populated) > 0 {
+		extra := make([]string, 0, len(populated))
+		for k := range populated {
+			if seen[k] || (k == "_id" && len(populated) > 1) {
+				continue
+			}
+			extra = append(extra, k)
+		}
+		sort.Strings(extra)
+		for _, k := range extra {
+			cols = append(cols, k)
+			seen[k] = true
+			if len(cols) >= maxCols {
+				return cols
+			}
+		}
+	}
+	if len(cols) > 0 {
+		return cols
+	}
+	// Fallback when records have no keys: use declared fields.
 	for _, f := range fields {
 		if f.ID == "_id" && len(fields) > 1 {
 			continue
@@ -256,21 +366,7 @@ func selectDisplayColumns(fields []ckan.DatastoreField, records []map[string]any
 			return cols
 		}
 	}
-	if len(cols) > 0 {
-		return cols
-	}
-	if len(records) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(records[0]))
-	for k := range records[0] {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if len(keys) > maxCols {
-		keys = keys[:maxCols]
-	}
-	return keys
+	return cols
 }
 
 func formatCellValue(v any) string {
@@ -312,6 +408,6 @@ func renderGroupsHuman(ctx context.Context, w io.Writer, res *ckan.GroupsResult)
 		}
 	}
 	writeWarningsAndNotes(&buf, res.Warnings, nil)
-	fmt.Fprintf(&buf, "Source: %s (%s)\n", sanitizeText(res.Source.Attribution), sanitizeText(res.Source.License))
+	writeSourceLine(&buf, res.Source)
 	return writeBytesContext(ctx, w, buf.Bytes())
 }

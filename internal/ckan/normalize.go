@@ -21,6 +21,8 @@ const (
 	MaxResourceOffset    = 100000
 	MaxQueryLength       = 200
 	MaxIdentifierLength  = 128
+	MinGroupSlugLength   = 2
+	MaxGroupSlugLength   = 100
 	MaxSortLength        = 140
 	MaxFilterKeys        = 32
 	MaxFilterValueLength = 200
@@ -59,13 +61,43 @@ func isAllASCIIDigits(s string) bool {
 	return true
 }
 
+func isASCIIAlphaNum(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
+func isLowerASCIIAlphaNum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
 func isSlugIdent(s string) bool {
 	if len(s) == 0 || len(s) > MaxIdentifierLength {
 		return false
 	}
+	hasAlphaNum := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+		if isASCIIAlphaNum(c) {
+			hasAlphaNum = true
+			continue
+		}
+		if c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return hasAlphaNum
+}
+
+func isGroupSlug(s string) bool {
+	if len(s) < MinGroupSlugLength || len(s) > MaxGroupSlugLength {
+		return false
+	}
+	if !isLowerASCIIAlphaNum(s[0]) || !isLowerASCIIAlphaNum(s[len(s)-1]) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isLowerASCIIAlphaNum(c) || c == '_' || c == '-' {
 			continue
 		}
 		return false
@@ -87,35 +119,35 @@ func isFieldIdent(s string) bool {
 	return true
 }
 
-// ValidateDatasetID strictly validates a CKAN dataset slug or UUID (`^[A-Za-z0-9_-]{1,128}$`).
+// ValidateDatasetID strictly validates a CKAN dataset slug or UUID (1..128 ASCII [A-Za-z0-9_-] with at least one alphanumeric).
 func ValidateDatasetID(raw string) (string, error) {
 	if HasInvalidInputText(raw) {
 		return "", &ValidationError{Message: "invalid dataset_id: must be valid UTF-8 without control characters"}
 	}
 	if !isSlugIdent(raw) {
-		return "", &ValidationError{Message: fmt.Sprintf("invalid dataset_id %q: expected 1..%d ASCII characters matching [A-Za-z0-9_-]", raw, MaxIdentifierLength)}
+		return "", &ValidationError{Message: fmt.Sprintf("invalid dataset_id: expected 1..%d ASCII characters matching [A-Za-z0-9_-] with at least one letter or digit", MaxIdentifierLength)}
 	}
 	return raw, nil
 }
 
-// ValidateResourceID strictly validates a CKAN resource UUID or slug (`^[A-Za-z0-9_-]{1,128}$`).
+// ValidateResourceID strictly validates a CKAN resource UUID or slug (1..128 ASCII [A-Za-z0-9_-] with at least one alphanumeric).
 func ValidateResourceID(raw string) (string, error) {
 	if HasInvalidInputText(raw) {
 		return "", &ValidationError{Message: "invalid resource_id: must be valid UTF-8 without control characters"}
 	}
 	if !isSlugIdent(raw) {
-		return "", &ValidationError{Message: fmt.Sprintf("invalid resource_id %q: expected 1..%d ASCII characters matching [A-Za-z0-9_-]", raw, MaxIdentifierLength)}
+		return "", &ValidationError{Message: fmt.Sprintf("invalid resource_id: expected 1..%d ASCII characters matching [A-Za-z0-9_-] with at least one letter or digit", MaxIdentifierLength)}
 	}
 	return raw, nil
 }
 
-// ValidateGroupSlug strictly validates a CKAN group slug (`^[A-Za-z0-9_-]{1,128}$`).
+// ValidateGroupSlug strictly validates a CKAN group slug (2..100 lowercase ASCII [a-z0-9_-] starting and ending with [a-z0-9]).
 func ValidateGroupSlug(raw string) (string, error) {
 	if HasInvalidInputText(raw) {
 		return "", &ValidationError{Message: "invalid group: must be valid UTF-8 without control characters"}
 	}
-	if !isSlugIdent(raw) {
-		return "", &ValidationError{Message: fmt.Sprintf("invalid group %q: expected 1..%d ASCII characters matching [A-Za-z0-9_-] (run 'cnmcdata groups' to list valid slugs)", raw, MaxIdentifierLength)}
+	if !isGroupSlug(raw) {
+		return "", &ValidationError{Message: fmt.Sprintf("invalid group: expected %d..%d lowercase ASCII characters matching [a-z0-9_-] starting and ending with a letter or digit (run 'cnmcdata groups' to list valid slugs)", MinGroupSlugLength, MaxGroupSlugLength)}
 	}
 	return raw, nil
 }
@@ -130,17 +162,36 @@ func ValidateSortExpr(raw string) (string, error) {
 	}
 	idx := strings.IndexByte(raw, ' ')
 	if idx <= 0 || strings.IndexByte(raw[idx+1:], ' ') >= 0 {
-		return "", &ValidationError{Message: fmt.Sprintf(`invalid sort %q: expected "<column> asc" or "<column> desc" with a single space`, raw)}
+		return "", &ValidationError{Message: `invalid sort: expected "<column> asc" or "<column> desc" with a single space`}
 	}
 	col := raw[:idx]
 	dir := raw[idx+1:]
 	if !isFieldIdent(col) {
-		return "", &ValidationError{Message: fmt.Sprintf("invalid sort column %q: expected ASCII characters matching [A-Za-z0-9_]", col)}
+		return "", &ValidationError{Message: "invalid sort column: expected ASCII characters matching [A-Za-z0-9_]"}
 	}
 	if dir != "asc" && dir != "desc" {
-		return "", &ValidationError{Message: fmt.Sprintf("invalid sort direction %q: expected lowercase \"asc\" or \"desc\"", dir)}
+		return "", &ValidationError{Message: `invalid sort direction: expected lowercase "asc" or "desc"`}
 	}
 	return col + " " + dir, nil
+}
+
+// effectiveWireSort returns the deterministic CKAN datastore_search wire sort expression.
+// Public caller grammar stays single-column ("<col> asc|desc"); for non-_id columns,
+// a trusted internal "_id <dir>" tie-breaker is appended so offset pagination across tied rows stays deterministic.
+func effectiveWireSort(validSort string) string {
+	if validSort == "" {
+		return ""
+	}
+	idx := strings.IndexByte(validSort, ' ')
+	if idx <= 0 {
+		return validSort
+	}
+	col := validSort[:idx]
+	dir := validSort[idx+1:]
+	if col == "_id" {
+		return validSort
+	}
+	return validSort + ",_id " + dir
 }
 
 // ValidateFiltersJSON strictly validates a flat JSON object of scalar values (string, finite number, bool)
@@ -185,13 +236,13 @@ func ValidateFiltersJSON(raw string) (map[string]any, string, error) {
 			return nil, "", &ValidationError{Message: "invalid filters: expected string key"}
 		}
 		if _, dup := out[key]; dup {
-			return nil, "", &ValidationError{Message: fmt.Sprintf("invalid filters: duplicate key %q", key)}
+			return nil, "", &ValidationError{Message: "invalid filters: duplicate key"}
 		}
 		if len(out) >= MaxFilterKeys {
 			return nil, "", &ValidationError{Message: fmt.Sprintf("invalid filters: at most %d filter keys are supported", MaxFilterKeys)}
 		}
 		if !isFieldIdent(key) {
-			return nil, "", &ValidationError{Message: fmt.Sprintf("invalid filter key %q: expected ASCII characters matching [A-Za-z0-9_]", key)}
+			return nil, "", &ValidationError{Message: "invalid filter key: expected ASCII characters matching [A-Za-z0-9_]"}
 		}
 		var valRaw json.RawMessage
 		if err := dec.Decode(&valRaw); err != nil {
@@ -263,11 +314,11 @@ func parseStrictFilterScalar(key string, raw json.RawMessage) (any, error) {
 			if n, err := ParseExactJSONInt64(t); err == nil {
 				return n, nil
 			}
-			_, f, err := ParseBoundedJSONDecimal(t)
-			if err != nil {
+			if _, _, err := ParseBoundedJSONDecimal(t); err != nil {
 				return nil, &ValidationError{Message: fmt.Sprintf("invalid filter value for %q: expected finite JSON number", key)}
 			}
-			return f, nil
+			// Preserve exact RFC 8259 numeric literal without float64 rounding.
+			return json.Number(string(t)), nil
 		}
 		return nil, &ValidationError{Message: fmt.Sprintf("invalid filter value for %q: expected string, number, or boolean", key)}
 	}

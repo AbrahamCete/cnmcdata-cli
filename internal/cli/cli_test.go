@@ -37,8 +37,8 @@ func newTestServer(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"success":true,"result":{"id":"u1","name":"ds_24495_1","title":"Telecomunicaciones Mensual","metadata_modified":"2026-11-13T06:42:40","extras":[{"key":"periodo","value":"Ene 2007 - Sep 2026"}],"resources":[{"id":"res-1","name":"24495_1","format":"CSV","datastore_active":true}]}}`))
 		case "/datastore_search":
 			if r.URL.Query().Get("resource_id") == "blocked_res" {
-				w.WriteHeader(http.StatusTooManyRequests)
 				w.Header().Set("Retry-After", "10")
+				w.WriteHeader(http.StatusTooManyRequests)
 				return
 			}
 			_, _ = w.Write([]byte(`{"success":true,"result":{"resource_id":"res-1","total":5,"fields":[{"id":"_id","type":"int"},{"id":"mes","type":"text"},{"id":"lineas","type":"numeric"}],"records":[{"_id":1,"mes":"2026-09","lineas":100}]}}`))
@@ -75,7 +75,7 @@ func TestCLICommandsJSONAndHuman(t *testing.T) {
 		{name: "dataset not found exit 3", args: []string{"dataset", "missing_ds"}, wantCode: ExitNotFound, wantErrSub: `"not_found"`},
 		{name: "query json", args: []string{"query", "res-1", "--filters", `{"mes":"2026-09"}`, "--sort", "mes desc", "--limit", "10"}, wantCode: ExitOK, wantOutSub: "2026-09", expectJSON: true},
 		{name: "query human", args: []string{"query", "--resource-id", "res-1", "--human"}, wantCode: ExitOK, wantOutSub: "2026-09"},
-		{name: "query rate limited exit 1", args: []string{"query", "blocked_res"}, wantCode: ExitUpstream, wantErrSub: `"rate_limited"`},
+		{name: "query rate limited exit 1", args: []string{"query", "blocked_res"}, wantCode: ExitUpstream, wantErrSub: `"retry_after": "10"`},
 		{name: "unknown command exit 2", args: []string{"unknown"}, wantCode: ExitUsage, wantErrSub: "unknown command"},
 	}
 

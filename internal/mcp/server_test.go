@@ -63,6 +63,7 @@ func TestMCPLifecycleToolsAndHardening(t *testing.T) {
 	t.Run("initialize tools/list and all 4 read-only tools", func(t *testing.T) {
 		in := strings.Join([]string{
 			initFrame("1"),
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 			`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
 			`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`,
 			`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"cnmcdata_list_groups","arguments":{}}}`,
@@ -129,6 +130,7 @@ func TestMCPLifecycleToolsAndHardening(t *testing.T) {
 			`{"jsonrpc":"2.0","id":5,"method":"ping","params":{"x":"\uD800"}}`,          // unpaired surrogate
 			`{"jsonrpc":"2.0","id":6,"method":"ping","params":` + deep + `}`,            // depth > 64
 			initFrame("10"),
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 			`{"jsonrpc":"2.0","id":11,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"a","version":"1"}}}`, // double init
 			`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"cnmcdata_get_dataset","arguments":{"dataset_id":"bad/id"}}}`,
 			`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"cnmcdata_query_resource","arguments":{"resource_id":"res-1","filters":{"a":null}}}}`,
@@ -188,6 +190,7 @@ func TestMCPDuplicateInFlightUsesNullIDAndCancellationSuppressesResponse(t *test
 	}()
 
 	_, _ = io.WriteString(pw, initFrame("1"))
+	_, _ = io.WriteString(pw, initializedNotif())
 	_, _ = io.WriteString(pw, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"cnmcdata_list_groups","arguments":{}}}`+"\n")
 	<-started
 	// Duplicate in-flight id 10.0 (same canonical int 10!) -> must be rejected with id: null so it never collides!
@@ -225,7 +228,7 @@ func TestMCPToolDeadlineTimeoutAndFrameCapFallback(t *testing.T) {
 		defer srv.Close()
 
 		client := ckan.NewClient(ckan.WithBaseURL(srv.URL), ckan.WithRetryDelay(0))
-		in := initFrame("1") + `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cnmcdata_list_groups","arguments":{}}}` + "\n"
+		in := initFrame("1") + initializedNotif() + `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cnmcdata_list_groups","arguments":{}}}` + "\n"
 		var out bytes.Buffer
 		opts := defaultServeOptions()
 		opts.toolTimeout = 80 * time.Millisecond
@@ -250,7 +253,7 @@ func TestMCPToolDeadlineTimeoutAndFrameCapFallback(t *testing.T) {
 		defer srv.Close()
 
 		client := ckan.NewClient(ckan.WithBaseURL(srv.URL), ckan.WithRetryDelay(0))
-		in := initFrame("1") + `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cnmcdata_list_groups","arguments":{}}}` + "\n"
+		in := initFrame("1") + initializedNotif() + `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cnmcdata_list_groups","arguments":{}}}` + "\n"
 		var out bytes.Buffer
 		opts := defaultServeOptions()
 		opts.maxResponseBytes = 1024
@@ -312,6 +315,7 @@ func TestMCPIDReservationHeldThroughWriteCompletion(t *testing.T) {
 	}()
 
 	_, _ = io.WriteString(pw, initFrame("1"))
+	_, _ = io.WriteString(pw, initializedNotif())
 	_, _ = io.WriteString(pw, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"cnmcdata_list_groups","arguments":{}}}`+"\n")
 	// Wait until response for id=7 is blocked inside stdout.Write (not yet completed).
 	<-bw.firstWrite

@@ -586,7 +586,8 @@ func TestLiveCNMCData(t *testing.T) {
 		ResourceID: resID,
 		FiltersRaw: `{"concepto":"Líneas"}`,
 		Sort:       "mes desc",
-		Limit:      2,
+		Limit:      10,
+		Offset:     0,
 	})
 	if err != nil {
 		t.Fatalf("live QueryResource(%s) failed: %v", resID, err)
@@ -594,11 +595,42 @@ func TestLiveCNMCData(t *testing.T) {
 	if qRes.Count == 0 || len(qRes.Fields) == 0 {
 		t.Fatalf("live QueryResource returned empty records/fields: %+v", qRes)
 	}
+	if qRes.EffectiveSort != "mes desc,_id desc" {
+		t.Fatalf("live QueryResource effective_sort = %q, want %q", qRes.EffectiveSort, "mes desc,_id desc")
+	}
+	// Verify H01 live: 3 adjacent pages (offsets 0, 10, 20) over tied mes values return 30/30 distinct _id rows.
+	seenIDs := map[string]bool{}
+	for _, r := range qRes.Records {
+		seenIDs[jsonNumberKey(r["_id"])] = true
+	}
+	for _, off := range []int{10, 20} {
+		page, perr := c.QueryResource(ctx, QueryResourceOptions{
+			ResourceID: resID,
+			FiltersRaw: `{"concepto":"Líneas"}`,
+			Sort:       "mes desc",
+			Limit:      10,
+			Offset:     off,
+		})
+		if perr != nil {
+			t.Fatalf("live QueryResource offset=%d failed: %v", off, perr)
+		}
+		for _, r := range page.Records {
+			seenIDs[jsonNumberKey(r["_id"])] = true
+		}
+	}
+	if len(seenIDs) != 30 {
+		t.Fatalf("expected 30 distinct _id rows across 3 live pages (offsets 0/10/20), got %d", len(seenIDs))
+	}
 	totalStr := "nil"
 	if qRes.Total != nil {
 		b, _ := json.Marshal(*qRes.Total)
 		totalStr = string(b)
 	}
 	raw, _ := json.Marshal(qRes.Records[0])
-	t.Logf("live datastore_search: total=%s first_record=%s", totalStr, string(raw))
+	t.Logf("live datastore_search: total=%s distinct_30_rows=%d first_record=%s", totalStr, len(seenIDs), string(raw))
+}
+
+func jsonNumberKey(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }
